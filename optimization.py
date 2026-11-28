@@ -21,6 +21,8 @@ def min_variance(mean_vec: np.ndarray, cov: np.ndarray) -> np.ndarray:
     bnds = tuple((0, 1) for _ in range(n))
     w0 = np.ones(n) / n
     res = sco.minimize(vol, w0, bounds=bnds, constraints=cons)
+    if not res.success:
+        raise ValueError(f"Minimum variance optimizer failed: {res.message}")
     return res.x
 
 def max_sharpe(mean_vec: np.ndarray, cov: np.ndarray, rf: float = 0.0) -> np.ndarray:
@@ -32,13 +34,19 @@ def max_sharpe(mean_vec: np.ndarray, cov: np.ndarray, rf: float = 0.0) -> np.nda
     bnds = tuple((0, 1) for _ in range(n))
     w0 = np.ones(n) / n
     res = sco.minimize(neg_sharpe, w0, bounds=bnds, constraints=cons)
+    if not res.success:
+        raise ValueError(f"Maximum Sharpe optimizer failed: {res.message}")
     return res.x
 
 def efficient_frontier(mean_vec: np.ndarray, cov: np.ndarray, n_points: int = 50) -> pd.DataFrame:
     n = len(mean_vec)
+    if n == 1 or np.ptp(mean_vec) < 1e-12:
+        weights = min_variance(mean_vec, cov)
+        ret, vol, sharpe = portfolio_stats(mean_vec, cov, weights)
+        return pd.DataFrame([(ret, vol, sharpe, weights)], columns=["ret", "vol", "sharpe", "weights"])
     w0 = np.ones(n) / n
     ret_min, _, _ = portfolio_stats(mean_vec, cov, min_variance(mean_vec, cov))
-    ret_max = float(mean_vec.max()) * 1.2  # a bit above max asset mean
+    ret_max = float(mean_vec.max())
 
     targets = np.linspace(ret_min, ret_max, n_points)
     ef = []

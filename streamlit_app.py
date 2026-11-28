@@ -5,13 +5,21 @@ import matplotlib.pyplot as plt
 
 from config import DATA_DIR, TICKERS
 from forecasting import arima_forecast, prophet_forecast, lstm_forecast
-from risk import summarize, portfolio_series
+from risk import summarize, portfolio_series, var_cvar
 from optimization import min_variance, max_sharpe, efficient_frontier, annualize_return, annualize_vol
 from garch import garch_vol_forecast, garch_simulate
 from monte_carlo import simulate_correlated_paths
 
-prices = pd.read_csv(DATA_DIR / "prices_clean.csv", index_col=0, parse_dates=True)
-pct_returns = pd.read_csv(DATA_DIR / "pct_returns.csv", index_col=0, parse_dates=True)
+try:
+    prices = pd.read_csv(DATA_DIR / "prices_clean.csv", index_col=0, parse_dates=True)
+    pct_returns = pd.read_csv(DATA_DIR / "pct_returns.csv", index_col=0, parse_dates=True)
+except FileNotFoundError:
+    st.error("Run market_validation.py to prepare the dashboard data.")
+    st.stop()
+
+arima_forecast = st.cache_data(show_spinner=False)(arima_forecast)
+prophet_forecast = st.cache_data(show_spinner=False)(prophet_forecast)
+lstm_forecast = st.cache_data(show_spinner=False)(lstm_forecast)
 
 # --- CSV DOWNLOADS FOR TABLEAU ---
 # Sidebar Downloads (Professional Naming)
@@ -86,7 +94,7 @@ with tabs[0]:
             fc = prophet_forecast(series, steps=horizon)
         except Exception as e:
             st.error(f"Prophet error: {e}")
-            st.stop()
+            fc = pd.Series(dtype=float)
     else:
         fc = lstm_forecast(series, steps=horizon, lookback=60, epochs=15)
 
@@ -187,7 +195,7 @@ with tabs[3]:
     asset_paths = []
     for i, a in enumerate(selected):
         p = sim["paths"][a]   # shape (steps, sims)
-        p_norm = p / p[0, :]
+        p_norm = p / last_prices[a]
         asset_paths.append(w[i] * p_norm)
     portfolio_paths = np.sum(asset_paths, axis=0) * init_val  # shape (steps, sims)
 
@@ -196,7 +204,7 @@ with tabs[3]:
     bands = np.percentile(portfolio_paths, pctls, axis=1)  # shape (len(pctls), steps)
 
     fig, ax = plt.subplots()
-    x = np.arange(steps)
+    x = np.arange(1, steps + 1)
     ax.plot(x, bands[pctls.index(50)], label="Median")
     ax.fill_between(x, bands[pctls.index(25)], bands[pctls.index(75)], alpha=0.3, label="IQR (25–75)")
     ax.fill_between(x, bands[pctls.index(5)], bands[pctls.index(95)], alpha=0.15, label="5–95%")
@@ -208,9 +216,7 @@ with tabs[3]:
 
     # VaR/CVaR on terminal distribution of returns
     terminal = portfolio_paths[-1, :]  # end value
-    term_ret = terminal / portfolio_paths[0, :] - 1.0
+    term_ret = terminal - 1.0
     var_level = st.slider("VaR level (%)", 90, 99, 95, key="mc_var") / 100.0
-    q = np.percentile(term_ret, (1 - var_level) * 100)
-    tail = term_ret[term_ret <= q]
-    cvar = tail.mean() if len(tail) else np.nan
+    q, cvar = var_cvar(term_ret, var_level)
     st.write({"Terminal VaR": f"{q:.2%}", "Terminal CVaR": f"{cvar:.2%}"})

@@ -11,5 +11,6 @@ jobs:
         with:
           python-version: '3.13'
       - run: python -m pip install -r requirements-test.txt
-      - run: python -W error -m unittest test_risk_metrics -v
+      - run: python -m pip install scipy
+      - run: python -W error -m unittest test_risk_metrics test_market_dashboard -v
       - run: python -m py_compile risk.py streamlit_app.py
