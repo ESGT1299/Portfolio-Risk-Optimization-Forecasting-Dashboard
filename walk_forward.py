@@ -6,13 +6,18 @@ import argparse
 from pathlib import Path
 import numpy as np
 import pandas as pd
+from numbers import Integral, Real
 
 
 def validate(returns):
+    if not isinstance(returns, pd.DataFrame):
+        raise ValueError('returns must be a DataFrame')
     if not isinstance(returns.index, pd.DatetimeIndex):
         raise ValueError("DatetimeIndex required")
     if returns.empty or returns.shape[1] < 1 or returns.columns.has_duplicates:
         raise ValueError("nonempty unique assets required")
+    if len(set(map(str, returns.columns))) != len(returns.columns):
+        raise ValueError('Asset labels must remain unique in audit-column names')
     if returns.index.hasnans or returns.index.has_duplicates or not returns.index.is_monotonic_increasing:
         raise ValueError("dates must be unique, ordered, and nonmissing")
     values = returns.to_numpy(dtype=float)
@@ -36,11 +41,11 @@ def target_weights(training, strategy):
 
 def backtest(returns, lookback=60, rebalance=20, fee_bps=10., strategy="inverse_vol"):
     validate(returns)
-    if not isinstance(lookback, int) or lookback < 2 or len(returns) <= lookback:
+    if isinstance(lookback, bool) or not isinstance(lookback, Integral) or lookback < 2 or len(returns) <= lookback:
         raise ValueError("lookback >= 2 and at least one out-of-sample row required")
-    if not isinstance(rebalance, int) or rebalance < 1:
+    if isinstance(rebalance, bool) or not isinstance(rebalance, Integral) or rebalance < 1:
         raise ValueError("positive integer rebalance required")
-    if not np.isfinite(fee_bps) or not 0 <= fee_bps < 5000:
+    if isinstance(fee_bps, bool) or not isinstance(fee_bps, Real) or not np.isfinite(fee_bps) or not 0 <= fee_bps < 5000:
         raise ValueError("fee_bps must be in [0, 5000)")
     if strategy not in ("inverse_vol", "equal_weight", "buy_hold"):
         raise ValueError("unknown strategy")
@@ -60,6 +65,8 @@ def backtest(returns, lookback=60, rebalance=20, fee_bps=10., strategy="inverse_
         asset_returns = returns.iloc[i].to_numpy(dtype=float)
         gross_return = float(weights @ asset_returns)
         wealth = before * (1-cost_fraction) * (1+gross_return)
+        if not np.isfinite(gross_return) or not np.isfinite(wealth) or wealth <= 0:
+            raise ValueError('Portfolio wealth became nonfinite or underflowed; rescale or shorten the evaluation')
         row = {"date": returns.index[i], "training_end": returns.index[i-1] if do_trade else pd.NaT,
                "rebalance": do_trade, "turnover": turnover, "fee_paid": fee_paid,
                "gross_return": gross_return, "net_return": wealth/before-1, "wealth": wealth}

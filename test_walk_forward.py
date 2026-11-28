@@ -54,4 +54,29 @@ class WalkForwardTests(unittest.TestCase):
         for kwargs in ({"fee_bps":-1},{"lookback":1},{"rebalance":0},{"strategy":"magic"}):
             with self.assertRaises(ValueError): backtest(self.data,**kwargs)
 
+    def test_boolean_configuration_rejected(self):
+        for kwargs in ({'lookback':True},{'rebalance':True},{'fee_bps':True}):
+            with self.assertRaises(ValueError): backtest(self.data,**kwargs)
+
+    def test_non_dataframe_rejected(self):
+        with self.assertRaises(ValueError): backtest(self.data.to_numpy())
+
+    def test_audit_name_collision_rejected(self):
+        data=self.data.iloc[:,:2].copy(); data.columns=[1,'1']
+        with self.assertRaises(ValueError): backtest(data)
+
+    def test_underflow_fails_explicitly(self):
+        data=pd.DataFrame({'A':np.full(300,-.99)},index=pd.bdate_range('2024-01-01',periods=300))
+        with self.assertRaises(ValueError): backtest(data,lookback=2,fee_bps=0,strategy='buy_hold')
+
+    def test_known_nonzero_return_after_initial_fee(self):
+        data=pd.DataFrame({'A':[0,0,.1]},index=pd.bdate_range('2024-01-01',periods=3))
+        out=backtest(data,lookback=2,fee_bps=10)
+        self.assertAlmostEqual(out.iloc[0].wealth,.999*1.1)
+        self.assertAlmostEqual(out.iloc[0].net_return,.0989)
+
+    def test_all_strategies_use_same_dates(self):
+        outputs=[backtest(self.data,lookback=20,strategy=s) for s in ('inverse_vol','equal_weight','buy_hold')]
+        for out in outputs[1:]: pd.testing.assert_index_equal(outputs[0].index,out.index)
+
 if __name__ == "__main__": unittest.main()
