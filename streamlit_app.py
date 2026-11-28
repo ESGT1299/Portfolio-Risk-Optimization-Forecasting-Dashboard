@@ -64,6 +64,9 @@ if len(selected) == 0:
     st.stop()
 
 weights = np.array(weights)
+if weights.sum() <= 0:
+    st.warning("Assign a positive weight to at least one selected asset.")
+    st.stop()
 weights = weights / weights.sum()
 
 tabs = st.tabs(["Forecast", "Risk", "Optimization", "Monte Carlo"])
@@ -112,6 +115,7 @@ with tabs[1]:
         "CVaR": f"{metrics['CVaR']:.2%}"
     }
     st.write(pretty)
+    st.caption("VaR and CVaR are signed lower-tail daily returns. CVaR averages exactly the worst tail probability, including fractional boundary mass. Ratios with zero risk denominators are undefined. Portfolio returns assume daily rebalancing before costs.")
 
     st.markdown("**Histogram of portfolio daily returns**")
     fig, ax = plt.subplots()
