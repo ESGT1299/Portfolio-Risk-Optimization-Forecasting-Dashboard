@@ -14,31 +14,24 @@ def simulate_correlated_paths(
     Historical mean/cov Monte Carlo for multiple assets with Cholesky correlation.
     Returns dict with 'paths' (dict of ticker->array[horizon, sims]).
     """
-    if seed is not None:
-        np.random.seed(seed)
+    rng = np.random.default_rng(seed)
 
     assets = list(last_prices.index)
-    mu = returns_df[assets].mean().values      # daily mean (decimal)
-    cov = returns_df[assets].cov().values      # daily covariance
+    sample = returns_df[assets].to_numpy(dtype=float)
+    if len(sample) < 2 or not np.isfinite(sample).all() or (sample <= -1).any():
+        raise ValueError("Simulation requires at least two finite returns above -100%.")
+    log_returns = np.log1p(sample)
+    mu = log_returns.mean(axis=0)
+    cov = np.atleast_2d(np.cov(log_returns, rowvar=False))
 
     # Numerical stabilizer on diagonal in case cov is near-singular
     L = np.linalg.cholesky(cov + 1e-12 * np.eye(len(assets)))
 
-    # initialize paths
-    paths = {a: np.zeros((steps, n_sims)) for a in assets}
-    # first step from last price with one random draw
-    for i, a in enumerate(assets):
-        paths[a][0, :] = last_prices[a] * (1 + mu[i] + np.sqrt(cov[i, i]) * np.random.randn(n_sims))
-
-    for t in range(1, steps):
-        # correlated returns via Cholesky
-        z = np.random.randn(len(assets), n_sims)
-        corr_draws = L @ z  # shape (n_assets, n_sims)
-        for i, a in enumerate(assets):
-            r = mu[i] + corr_draws[i, :]
-            paths[a][t, :] = paths[a][t-1, :] * (1 + r)
-
-    return {"paths": paths}
+    shocks = rng.standard_normal((steps, len(assets), n_sims))
+    increments = mu[None, :, None] + L @ shocks
+    growth = np.exp(np.cumsum(increments, axis=0))
+    return {"paths": {asset: last_prices[asset] * growth[:, i, :]
+                      for i, asset in enumerate(assets)}}
 
 # --- CSV EXPORT FOR TABLEAU (append at end of file) ---
 if __name__ == "__main__":
@@ -58,7 +51,7 @@ if __name__ == "__main__":
     asset_paths = []
     for i, a in enumerate(assets):
         p = sim["paths"][a]         # shape (steps, sims)
-        p_norm = p / p[0, :]
+        p_norm = p / last_prices[a]
         asset_paths.append(w[i] * p_norm)
     portfolio_paths = np.sum(asset_paths, axis=0)  # (steps, sims)
 
@@ -66,7 +59,7 @@ if __name__ == "__main__":
     bands = np.percentile(portfolio_paths, pctls, axis=1)  # (len(pctls), steps)
 
     out = pd.DataFrame({
-        "day": np.arange(portfolio_paths.shape[0]),
+        "day": np.arange(1, portfolio_paths.shape[0] + 1),
         **{f"p{p:02d}": bands[i] for i, p in enumerate(pctls)}
     })
     out.to_csv(DATA_DIR / "mc_percentiles.csv", index=False)

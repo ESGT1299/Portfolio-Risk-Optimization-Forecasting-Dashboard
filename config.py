@@ -1,6 +1,7 @@
 from pathlib import Path
+import os
 
-DATA_DIR = Path("data")
+DATA_DIR = Path(os.environ.get("RISK_DATA_DIR", "data"))
 
 TICKERS = [
     "SPY",       # S&P 500 ETF (equity)

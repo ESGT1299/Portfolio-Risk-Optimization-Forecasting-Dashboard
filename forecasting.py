@@ -3,10 +3,11 @@ import pandas as pd
 from pmdarima import auto_arima
 
 def arima_forecast(price_series: pd.Series, steps: int = 30) -> pd.Series:
-    model = auto_arima(price_series, seasonal=False, suppress_warnings=True)
+    # Exchange holidays make the index irregular. Fit by observation number.
+    model = auto_arima(price_series.to_numpy(), seasonal=False, suppress_warnings=True)
     fc = model.predict(n_periods=steps)
     idx = pd.date_range(price_series.index[-1] + pd.Timedelta(days=1), periods=steps, freq="D")
-    return pd.Series(fc, index=idx, name="ARIMA")
+    return pd.Series(np.asarray(fc), index=idx, name="ARIMA")
 
 def prophet_forecast(price_series: pd.Series, steps: int = 30) -> pd.Series:
     from prophet import Prophet
@@ -22,9 +23,13 @@ def prophet_forecast(price_series: pd.Series, steps: int = 30) -> pd.Series:
 def lstm_forecast(price_series: pd.Series, steps: int = 30, lookback: int = 60, epochs: int = 15) -> pd.Series:
     from sklearn.preprocessing import MinMaxScaler
     from tensorflow.keras.models import Sequential
+    from tensorflow.keras import utils
     from tensorflow.keras.layers import LSTM, Dense
 
     values = price_series.values.reshape(-1, 1)
+    if len(values) <= lookback:
+        raise ValueError("LSTM needs more observations than the lookback window.")
+    utils.set_random_seed(42)
     scaler = MinMaxScaler()
     scaled = scaler.fit_transform(values)
 
@@ -44,9 +49,9 @@ def lstm_forecast(price_series: pd.Series, steps: int = 30, lookback: int = 60, 
     last_window = scaled[-lookback:].reshape(1, lookback, 1)
     preds = []
     for _ in range(steps):
-        p = model.predict(last_window, verbose=0)[0, 0]
+        p = float(model(last_window, training=False)[0, 0])
         preds.append(p)
-        last_window = np.concatenate([last_window[:, 1:, :], p.reshape(1, 1, 1)], axis=1)
+        last_window = np.concatenate([last_window[:, 1:, :], np.array([[[p]]])], axis=1)
 
     preds = scaler.inverse_transform(np.array(preds).reshape(-1, 1)).ravel()
     idx = pd.date_range(price_series.index[-1] + pd.Timedelta(days=1), periods=steps, freq="D")
